@@ -2437,7 +2437,7 @@ test( "Make sure jQuery.fn.remove can work on elements in documentFragment", 1, 
 	equal( fragment.childNodes.length, 0, "div element was removed from documentFragment" );
 });
 
-asyncTest( "Sanitized HTML doesn't get unsanitized", 52, function() {
+asyncTest( "Sanitized HTML doesn't get unsanitized", 60, function() {
 	var container,
 		calls = [],
 		labels = [],
@@ -2456,6 +2456,8 @@ asyncTest( "Sanitized HTML doesn't get unsanitized", 52, function() {
 			"<foo\" alt=\"\" title=\"/><img src=url404 onerror=xss(%)>\">",
 			"<img alt=\"<x\" title=\"\" src=\"/><img src=url404 onerror=xss(%)>\">",
 			"<noscript/><img src=url404 onerror=xss(%)>",
+			"<option><style></option></select><img src=url404 onerror=xss(%)></style>",
+			"<optgroup><style></optgroup></select><img src=url404 onerror=xss(%)></style>",
 			"<textarea><textarea/><img src=url404 onerror=xss(%)>",
 			"<noembed><noembed/><img src=url404 onerror=xss(%)>"
 		];
@@ -2488,4 +2490,67 @@ asyncTest( "Sanitized HTML doesn't get unsanitized", 52, function() {
 		});
 		start();
 	}, 1000 );
+});
+
+test( "Create option and optgroup elements outside of a select element", 8, function() {
+	jQuery.each( [ "option", "optgroup" ], function( i, tag ) {
+		var elems = jQuery( "<" + tag + ">a</" + tag + "><" + tag + ">b</" + tag + ">" ),
+			select = jQuery("<select></select>").append( "<" + tag + ">c</" + tag + ">" );
+
+		equal( elems.length, 2, "Two " + tag + " elements created" );
+		elems.each(function() {
+			ok( jQuery.nodeName( this, tag ), tag + " element created correctly" );
+		});
+		ok( jQuery.nodeName( select.children()[ 0 ], tag ), tag + " element appended to a select" );
+	});
+});
+
+test( "option and optgroup HTML isn't wrapped in a select element outside of IE<=9", 2, function() {
+	var descriptor, wrapped,
+		innerHTMLValues = [],
+		probe = document.createElement("div");
+
+	// Inside a <select> the parser drops raw text elements like <style>, so their
+	// (sanitized) text content would turn into markup. Only IE<=9, which strips
+	// <option> outside of a select, may still need the wrapper.
+	probe.innerHTML = "<option></option>";
+	descriptor = window.Element && Object.getOwnPropertyDescriptor &&
+		Object.getOwnPropertyDescriptor( Element.prototype, "innerHTML" );
+
+	if ( !probe.lastChild || !descriptor || !descriptor.set || !descriptor.configurable ) {
+		ok( true, "<option> needs a select wrapper or innerHTML can't be observed" );
+		ok( true, "<option> needs a select wrapper or innerHTML can't be observed" );
+		return;
+	}
+
+	// Record every HTML string jQuery parses via innerHTML
+	Object.defineProperty( Element.prototype, "innerHTML", {
+		configurable: true,
+		enumerable: descriptor.enumerable,
+		get: descriptor.get,
+		set: function( value ) {
+			innerHTMLValues.push( value );
+			descriptor.set.call( this, value );
+		}
+	});
+
+	try {
+		jQuery.each( [ "option", "optgroup" ], function( i, tag ) {
+			var html = "<" + tag + "><style></" + tag + "></select><b>x</b></style>";
+
+			jQuery( html );
+			jQuery("<div></div>").append( html );
+			jQuery("<div></div>").html( html );
+			jQuery("<select></select>").html( "<" + tag + ">a</" + tag + ">" );
+		});
+	} finally {
+		Object.defineProperty( Element.prototype, "innerHTML", descriptor );
+	}
+
+	wrapped = jQuery.grep( innerHTMLValues, function( value ) {
+		return /<select[\s>]/i.test( value );
+	});
+
+	ok( innerHTMLValues.length > 0, "HTML was parsed via innerHTML" );
+	deepEqual( wrapped, [], "No select wrapper was added to option/optgroup HTML" );
 });
